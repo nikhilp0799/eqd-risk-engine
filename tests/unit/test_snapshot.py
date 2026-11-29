@@ -428,3 +428,56 @@ def test_a_chain_still_frozen_after_every_wait_is_left_for_a_rerun(
     day = "asof_date=2026-09-15"
     assert (tmp_path / "raw" / "chains" / day / "underlying=SPX" / "part-0.parquet").exists()
     assert not (tmp_path / "curated" / "chains" / day / "underlying=SPX").exists()
+
+
+# --- half-day close and rebuild from raw (2026-11-29, planning/half_day_close_plan.md) ---
+
+
+def test_frozen_feed_measures_a_half_day_against_its_13_00_close(make_chain_df):
+    """The 2026-11-27 SPX pull: captured 16:46, latest trade 13:18, rejected
+    against 16:00 before the fix."""
+    asof = dt.date(2026, 11, 27)
+    capture = pd.Timestamp("2026-11-27 16:46", tz="America/New_York")
+    chain = _with_last_trade(make_chain_df(asof, "SPX", 3), 13, 18)
+    assert _frozen_feed(chain, asof, capture, dt.time(16, 0)) is None
+    stopped = _with_last_trade(make_chain_df(asof, "SPX", 3), 11, 0)
+    assert _frozen_feed(stopped, asof, capture, dt.time(16, 0)) is not None
+
+
+def test_from_raw_rebuilds_the_chain_a_live_fetch_would_have_written(
+    tmp_path, monkeypatch, make_chain_df, no_sleep
+):
+    _fake_sources(monkeypatch, make_chain_df, failing=set())
+    live = run_snapshot(_cfg(tmp_path), dt.date(2026, 9, 15))
+    chains = tmp_path / "curated" / "chains"
+    before = pd.read_parquet(chains / "asof_date=2026-09-15")
+
+    def no_fetch(*a):
+        raise AssertionError("from_raw must not fetch a chain")
+
+    monkeypatch.setattr(snapshot_module.sources, "fetch_option_chain", no_fetch)
+    rebuilt = run_snapshot(_cfg(tmp_path), dt.date(2026, 9, 15), force=True, from_raw=True)
+
+    assert rebuilt.qc.chain_rows == live.qc.chain_rows and not rebuilt.qc.failures
+    after = pd.read_parquet(chains / "asof_date=2026-09-15")
+    sort = ["underlying", "strike"]
+    pd.testing.assert_frame_equal(
+        before.sort_values(sort).reset_index(drop=True),
+        after.sort_values(sort).reset_index(drop=True),
+    )
+
+
+def test_from_raw_without_a_saved_chain_or_with_a_frozen_one_fails_that_name(
+    tmp_path, monkeypatch, make_chain_df, no_sleep
+):
+    _fake_sources(monkeypatch, make_chain_df, failing=set())
+    raw = tmp_path / "raw" / "chains" / "asof_date=2026-09-15"
+    frozen = _with_last_trade(make_chain_df(dt.date(2026, 9, 15), "NVDA", 4), 11, 0)
+    (raw / "underlying=NVDA").mkdir(parents=True)
+    frozen.to_parquet(raw / "underlying=NVDA" / "part-0.parquet", index=False)
+
+    result = run_snapshot(_cfg(tmp_path), dt.date(2026, 9, 15), from_raw=True)
+
+    assert result.qc.chain_rows == {}
+    assert "FileNotFoundError" in result.qc.failures["SPX option chain"]
+    assert "FrozenFeedError" in result.qc.failures["NVDA option chain"]

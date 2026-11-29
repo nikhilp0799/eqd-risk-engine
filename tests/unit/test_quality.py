@@ -140,6 +140,22 @@ def test_session_stale_minutes_spans_back_to_the_prior_trading_day_close():
     assert session_stale_minutes(saturday, CANONICAL_CLOSE_TIME) == 2 * 24 * 60
 
 
+def test_staleness_reference_on_a_half_day_is_its_13_00_close():
+    """2026-11-27: a 16:35 run measured the half-day's last trades against 16:00."""
+    capture = pd.Timestamp("2026-11-27 16:35:00", tz="America/New_York")
+    ref = staleness_reference_ts(capture, dt.date(2026, 11, 27), CANONICAL_CLOSE_TIME)
+    assert ref == pd.Timestamp("2026-11-27 13:00:00", tz="America/New_York")
+    # Before the next open, the prior session is the half-day: also 13:00.
+    monday = pd.Timestamp("2026-11-30 08:00:00", tz="America/New_York")
+    ref = staleness_reference_ts(monday, dt.date(2026, 11, 30), CANONICAL_CLOSE_TIME)
+    assert ref == pd.Timestamp("2026-11-27 13:00:00", tz="America/New_York")
+
+
+def test_session_stale_minutes_after_a_half_day_starts_at_its_13_00_close():
+    monday_close = pd.Timestamp("2026-11-30 16:00:00", tz="America/New_York")
+    assert session_stale_minutes(monday_close, CANONICAL_CLOSE_TIME) == 3 * 24 * 60 + 3 * 60
+
+
 def test_session_window_keeps_trades_from_the_session_and_drops_older_ones():
     ref = pd.Timestamp("2026-08-21 16:00:00", tz="America/New_York")
     window = session_stale_minutes(ref, CANONICAL_CLOSE_TIME)

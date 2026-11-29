@@ -690,7 +690,10 @@ after close, or before the market opens; both an after-close case (Step 4) and a
 pre-market case (Step 8) were found live, zeroing out real quote coverage before being fixed. The
 fix (`marketdata.quality.staleness_reference_ts`, a three-regime function) is tested, but any future
 change to when the automated pipeline runs (currently 16:30 ET) should re-verify this logic rather
-than assume it is timing-invariant.
+than assume it is timing-invariant. A third case was found on 2026-11-27, a 13:00 half-day close
+measured against 16:00, which rejected every chain that day; the close is now the exchange's own
+scheduled close when earlier (`calendar.session_close`), and the day was rebuilt from its saved raw
+chains.
 
 **This is a single 9-live-position book, maintained by hand in a config file** (expiries settled
 and rolled by the lifecycle rules above), not a live position feed, and the model has no
@@ -820,7 +823,7 @@ partial rather than assumed.
 | P&L explain telescoping | Total actual P&L across all 4 steps matches true full-reval P&L to $10^{-9}$ relative |
 | P&L explain on equity/varswap positions | Exactly zero residual in every step (linear payoff for equity; marked to 0 by construction for varswap) — an exact, not approximate, design validation |
 | P&L explain, real multi-day | 4 real consecutive day-pairs (2026-08-31 through 2026-09-04): residuals of +$151.7k, -$252.4k, +$349.0k, -$170.7k — genuinely oscillating in sign, not a cherry-picked single "good" day |
-| Full test suite | 2,017 unit/property/integration tests passing (2026-11-25); ruff and mypy clean throughout |
+| Full test suite | 2,023 unit/property/integration tests passing (2026-11-29); ruff and mypy clean throughout |
 
 Several real defects were caught during development by writing a test for a claim rather than
 trusting the algebra or a single manual check — a pattern this document treats as evidence of
