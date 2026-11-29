@@ -201,6 +201,14 @@ def _write_raw(raw_df: pd.DataFrame, raw_root: Path, asof: dt.date, underlying: 
     raw_df.to_parquet(raw_dir / "part-0.parquet", index=False)
 
 
+def _read_raw(raw_root: Path, asof: dt.date, underlying: str) -> pd.DataFrame:
+    path = raw_root / "chains" / f"asof_date={asof.isoformat()}" / f"underlying={underlying}"
+    files = sorted(path.glob("*.parquet"))
+    if not files:
+        raise FileNotFoundError(f"no saved raw chain at {path}")
+    return pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+
+
 def _snapshot_chain(
     underlying: str,
     asof: dt.date,
@@ -209,7 +217,21 @@ def _snapshot_chain(
     chains_curated_root: Path,
     qc: QCReport,
     canonical_snap_time: dt.time,
+    from_raw: bool = False,
 ) -> None:
+    if from_raw:
+        # A day whose live fetch was rejected (2026-11-27, half-day close) or
+        # captured elsewhere: the saved raw chain goes through the same checks
+        # and cleaning as a live one, measured from its own capture time.
+        raw_df = _read_raw(raw_root, asof, underlying)
+        frozen = _frozen_feed(
+            raw_df, asof, pd.Timestamp(raw_df["asof_ts"].iloc[0]), canonical_snap_time
+        )
+        if frozen is not None:
+            raise FrozenFeedError(frozen)
+        _store_chain(raw_df, underlying, asof, chains_curated_root, qc)
+        return
+
     raw_df = _with_retries(
         f"{underlying} option chain",
         lambda: sources.fetch_option_chain(underlying, asof_ts),
@@ -232,7 +254,16 @@ def _snapshot_chain(
         )
 
     _write_raw(raw_df, raw_root, asof, underlying)
+    _store_chain(raw_df, underlying, asof, chains_curated_root, qc)
 
+
+def _store_chain(
+    raw_df: pd.DataFrame,
+    underlying: str,
+    asof: dt.date,
+    chains_curated_root: Path,
+    qc: QCReport,
+) -> None:
     prior_count = _prior_day_count(chains_curated_root, underlying, asof)
 
     clean_df, rejections = _clean_chain(raw_df)
@@ -340,7 +371,11 @@ def rates_missing(cfg: BaseConfig, asof: dt.date) -> bool:
 
 
 def run_snapshot(
-    cfg: BaseConfig, asof: dt.date, force: bool = False, underlyings: list[str] | None = None
+    cfg: BaseConfig,
+    asof: dt.date,
+    force: bool = False,
+    underlyings: list[str] | None = None,
+    from_raw: bool = False,
 ) -> SnapshotResult:
     """Without `force`, an underlying that already has a chain snapshot for `asof`
     keeps it: a re-run after the close used to overwrite the day's real snapshot
@@ -349,7 +384,9 @@ def run_snapshot(
     history, planning/input_stability_plan.md). Missing underlyings are still
     fetched, so re-running after a partial failure fills only the gaps.
     `underlyings` limits the chain fetch to those names (the catch-up retry);
-    spot, rates and vol indices are fetched for the whole universe either way."""
+    spot, rates and vol indices are fetched for the whole universe either way.
+    `from_raw` builds the chains from the raw chains already saved for `asof`
+    instead of fetching them (planning/half_day_close_plan.md)."""
     raw_root = Path(cfg.paths.raw)
     curated_root = Path(cfg.paths.curated)
     asof_ts = _now()
@@ -360,7 +397,8 @@ def run_snapshot(
     chains_curated_root = curated_root / "chains"
 
     offset = _snap_offset_minutes(asof_ts, asof, cfg.canonical_snap_time)
-    if abs(offset) > cfg.snap_tolerance_minutes:
+    # A rebuild from saved chains is not a capture: its chains carry their own time.
+    if not from_raw and abs(offset) > cfg.snap_tolerance_minutes:
         qc.snap_alerts.append(
             f"capture time {asof_ts.strftime('%H:%M:%S %Z')} is {offset:+.1f} min from "
             f"canonical snap {cfg.canonical_snap_time} ET "
@@ -380,6 +418,7 @@ def run_snapshot(
                 chains_curated_root,
                 qc,
                 cfg.canonical_snap_time,
+                from_raw=from_raw,
             )
         except Exception as exc:
             qc.failures[f"{underlying} option chain"] = _describe(exc)

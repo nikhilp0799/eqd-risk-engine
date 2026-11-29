@@ -31,6 +31,27 @@ could pass, it logs a retry and re-fetches after 1, 5 and 10 minutes. If the fee
 the raw payload is kept but the curated chain is not written, so a later re-run the same evening
 (without `--force`) fetches that name again.
 
+**A half-day is measured from its own close (since 2026-11-29).** On 2026-11-27, the day after
+Thanksgiving, the NYSE closed at 13:00. The 16:30 run compared every chain's latest trade
+(12:59-13:18 ET) with 16:00, rejected all five names as frozen through every retry and the
+catch-up, and the day had no chains. The close is now the earlier of `canonical_snap_time` and
+the exchange's scheduled close (`calendar.session_close`, from `pandas_market_calendars`), for
+the frozen-feed check, the quote filter and the index forward fit alike. The next half-day is
+2026-12-24.
+
+**Rebuilding a day from its saved raw chains.** `eqdrisk ingest --date YYYY-MM-DD --from-raw`
+builds the curated chains from `data/raw/chains/asof_date=.../` instead of fetching, through the
+same frozen-feed check (measured from each chain's own capture time), cleaning and validation as
+a live pull; spot, rates and vol indices are fetched as usual. Add `--force` to replace chains
+already stored. Then `eqdrisk run --date YYYY-MM-DD` runs the rest of the day. 2026-11-27 was
+rebuilt this way after checking its raw chains against a normal day (two-sided quotes 70-93% by
+name against 69-92% on 11-25), but only SPX and NVDA came back. Each catch-up retry overwrites the
+name's raw chain, so the single names' saved chains were the last retries, captured 20:12-21:01,
+when Yahoo had zeroed open interest on about 40% of contracts (about 8% at 16:40 on a normal day).
+The quote filter drops those as `LOW_OI`, leaving AAPL 31 matched call-put pairs and JPM 2 (78 and
+21 on 11-25), too few to fit any forward. 11-27 is kept partial and the explain skips it. So the
+single names' 21:00 catch-up cutoff holds for quotes, not for open interest.
+
 **VaR runs last, every day (since 2026-11-01).** After the AI investigation, `eqdrisk var` computes
 the day's VaR and ES (README Step 9, `risk/var.py`): about 3,000 scenario revaluations across a
 process pool, a few minutes. It needs the day's SPX, AAPL and NVDA surfaces and at least 20 stored
@@ -126,12 +147,39 @@ hold a closed laptop on battery either. Keep the lid open, or the Mac on power, 
 17:00 on trading days. The run log now says when this happens: `*** ASLEEP: the Mac slept 2h31m
 of the 2h43m since the run started ... ***`, from the gap between the wall clock and the monotonic
 clock, which stops during sleep (`src/eqdrisk/io/runclock.py`). A snapshot from GitHub's servers,
-which do not sleep, runs on weekdays at 16:32 ET (`.github/workflows/cloud_snapshot.yml`,
-scheduled since 2026-11-24 after SPX was lost five days running): two UTC crons cover daylight and
-standard time, a first step lets only the one between 16:20 and 17:20 ET continue, NYSE holidays
-are skipped, and the chains are kept 3 days as the run artifact `cloud-snapshot-YYYY-MM-DD`. Its
-first runs also test whether Yahoo answers GitHub's servers; the daily run does not use the
-artifact yet. `gh run list --workflow cloud_snapshot.yml` shows the runs.
+which do not sleep, runs on weekdays at 16:32 ET (`.github/workflows/cloud_snapshot.yml`): a first
+step lets a scheduled run continue only between 16:20 and 17:20 ET, NYSE holidays are skipped, and
+the chains are kept 3 days as the run artifact `cloud-snapshot-YYYY-MM-DD`. Its first runs also
+test whether Yahoo answers GitHub's servers; the daily run does not use the artifact yet.
+`gh run list --workflow cloud_snapshot.yml` shows the runs.
+
+**The schedule is external, because GitHub's cron was hours late.** From 2026-11-24 the workflow
+had two UTC crons for 16:32 ET. Every one of them started 6-7 hours late (22:00-22:42 ET), past
+the window, and the gate skipped them all; GitHub does not promise when a scheduled workflow
+starts. Since 2026-11-29 an outside scheduler calls GitHub's API to start the workflow instead.
+One-time setup, done by hand:
+
+1. On GitHub, Settings, Developer settings, Fine-grained tokens, generate a token with access to
+   this repository only and one permission, Actions: Read and write. Nothing else. Note when it
+   expires.
+2. On a free scheduler (for example cron-job.org), create a job that runs Monday-Friday at 16:32,
+   time zone America/New_York, and sends:
+
+```
+POST https://api.github.com/repos/nikhilp0799/eqd-risk-engine/actions/workflows/cloud_snapshot.yml/dispatches
+Accept: application/vnd.github+json
+Authorization: Bearer <the token>
+X-GitHub-Api-Version: 2022-11-28
+
+{"ref": "main", "inputs": {"scheduled": "true"}}
+```
+
+   GitHub answers 204 with no body when the run is queued.
+3. Check the next weekday: `gh run list --workflow cloud_snapshot.yml` should show a
+   `workflow_dispatch` run that started around 16:32 ET and did not stop at the gate.
+
+The token can only start, cancel and read this repository's workflows. If it leaks, revoke it on
+the same GitHub page; renew it before it expires, or the snapshot stops silently.
 
 ## Checking on it
 

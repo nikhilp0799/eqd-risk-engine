@@ -21,13 +21,19 @@ def ingest(
     force: bool = typer.Option(
         False, "--force", help="Replace an existing snapshot for this date (default: keep it)"
     ),
+    from_raw: bool = typer.Option(
+        False,
+        "--from-raw",
+        help="Build the option chains from the raw chains already saved for this date "
+        "instead of fetching them (spot, rates and vol indices are still fetched)",
+    ),
 ) -> None:
     """Pull raw data, validate schema, write curated Parquet."""
     from eqdrisk.io.snapshot import run_snapshot
 
     cfg = BaseConfig.from_yaml(config)
     asof = dt.date.fromisoformat(date)
-    result = run_snapshot(cfg, asof, force=force)
+    result = run_snapshot(cfg, asof, force=force, from_raw=from_raw)
     typer.echo(result.qc.render())
     # One underlying failing is reported but not fatal; nothing ingested at all is.
     if not result.qc.chain_rows and not result.qc.kept_existing:

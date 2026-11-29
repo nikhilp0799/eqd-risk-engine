@@ -36,6 +36,21 @@ def is_trading_day(day: dt.date, calendar: str = "NYSE") -> bool:
     return len(trading_days(day, day, calendar)) == 1
 
 
+def session_close(day: dt.date, canonical_snap_time: dt.time, calendar: str = "NYSE") -> dt.time:
+    """The time (ET) the day's session is taken to close: the canonical snap time,
+    or the exchange's scheduled close if that is earlier (a half-day, 13:00).
+
+    Found 2026-11-27: on the day after Thanksgiving the NYSE closed at 13:00 and
+    every chain's latest trade (12:59-13:18) was measured against 16:00, so the
+    whole day was rejected as a frozen feed. A day with no session (holiday,
+    weekend) gets the canonical time; callers only use it for trading days."""
+    schedule = _calendar(calendar).schedule(start_date=day, end_date=day)
+    if schedule.empty:
+        return canonical_snap_time
+    close = schedule["market_close"].iloc[0].tz_convert("America/New_York").time()
+    return min(close, canonical_snap_time)
+
+
 def last_n_trading_days(asof: dt.date, n: int, calendar: str = "NYSE") -> list[dt.date]:
     """The `n` trading days on or before `asof`, oldest first.
 

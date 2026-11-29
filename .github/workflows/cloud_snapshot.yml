@@ -1,17 +1,19 @@
 # The daily snapshot from GitHub's servers (planning/sleep_safe_snapshot_plan.md): a backup of
-# the option chains for days the Mac sleeps through the 16:30 run. Scheduled on weekdays at
-# 16:32 ET; the first scheduled runs also answer the open question, whether Yahoo gives a cloud
-# runner usable chains at the close. Can still be run by hand (Actions tab, "Cloud snapshot",
-# Run workflow), which always fetches.
+# the option chains for days the Mac sleeps through the 16:30 run. Triggered on weekdays at
+# 16:32 ET by an external scheduler calling the workflow_dispatch API with scheduled=true
+# (docs/AUTOMATION.md). GitHub's own cron was tried first (2026-11-24 to 11-27): every run
+# started 6-7 hours late, 22:00-22:42 ET, after the chains stop being usable, and the gate
+# skipped all of them. Can still be run by hand (Actions tab, "Cloud snapshot", Run workflow),
+# which always fetches.
 name: Cloud snapshot
 
 on:
   workflow_dispatch:
-  # Cron is UTC and ignores daylight saving: 20:32 UTC is 16:32 EDT and 21:32 UTC is 16:32 EST.
-  # Both fire every weekday; the gate step lets only the one near the close continue.
-  schedule:
-    - cron: "32 20 * * 1-5"
-    - cron: "32 21 * * 1-5"
+    inputs:
+      scheduled:
+        description: "A scheduled run: only near the close, and NYSE holidays are skipped"
+        type: boolean
+        default: false
 
 concurrency:
   group: cloud-snapshot
@@ -22,19 +24,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # Scheduled runs can start late. Between 16:20 and 17:20 ET the SPX chain is still
-      # usable (measured 2026-11-06: fine at 17:00, gone by 17:30); outside it the run stops
-      # here, before the install, so the other cron costs seconds.
+      # A scheduled run that starts late is useless: between 16:20 and 17:20 ET the SPX chain
+      # is still usable (measured 2026-11-06: fine at 17:00, gone by 17:30). Outside it the run
+      # stops here, before the install.
       - name: Gate on the ET clock
         id: gate
         run: |
           now=$(TZ=America/New_York date +%H%M)
           echo "asof=$(TZ=America/New_York date +%F)" >> "$GITHUB_OUTPUT"
-          if [ "${{ github.event_name }}" != "schedule" ] || { [ "$now" -ge 1620 ] && [ "$now" -le 1720 ]; }; then
+          if [ "${{ inputs.scheduled }}" != "true" ] || { [ "$now" -ge 1620 ] && [ "$now" -le 1720 ]; }; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "skipped: ${now:0:2}:${now:2:2} ET is outside 16:20-17:20 (the other cron covers the close)"
+            echo "skipped: ${now:0:2}:${now:2:2} ET is outside 16:20-17:20"
           fi
       - if: steps.gate.outputs.run == 'true'
         uses: actions/checkout@v4
@@ -53,7 +55,7 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: >-
           python scripts/cloud_snapshot.py --out cloud_snapshot
-          ${{ github.event_name == 'schedule' && '--scheduled' || '' }}
+          ${{ inputs.scheduled && '--scheduled' || '' }}
       # Kept 3 days, long enough for the local run to fetch; nothing is committed. Named by the
       # ET date so the local run can find the day's snapshot.
       - if: always() && steps.gate.outputs.run == 'true'
@@ -63,3 +65,4 @@ jobs:
           path: cloud_snapshot/
           retention-days: 3
           if-no-files-found: warn
+          overwrite: true

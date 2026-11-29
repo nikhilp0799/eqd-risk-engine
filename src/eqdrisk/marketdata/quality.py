@@ -19,7 +19,7 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 
-from eqdrisk.marketdata.calendar import is_trading_day, last_n_trading_days
+from eqdrisk.marketdata.calendar import is_trading_day, last_n_trading_days, session_close
 
 NY_TZ = "America/New_York"
 MARKET_OPEN_TIME = dt.time(9, 30)  # NYSE regular session open, ET
@@ -115,15 +115,22 @@ def staleness_reference_ts(
       recent trade, from the prior session's close, was completely normal): the
       PRIOR trading day's close, not the too-early literal capture time, which
       would spuriously demand trades from a session that hasn't opened yet.
+
+    The close is the day's own (`calendar.session_close`): 13:00 on a half-day,
+    not the canonical 16:00 (found 2026-11-27, every chain rejected as frozen).
     """
-    canonical_close = pd.Timestamp.combine(asof, canonical_snap_time).tz_localize(NY_TZ)
+    canonical_close = pd.Timestamp.combine(
+        asof, session_close(asof, canonical_snap_time, calendar)
+    ).tz_localize(NY_TZ)
     if capture_ts >= canonical_close:
         return canonical_close
 
     market_open = pd.Timestamp.combine(asof, MARKET_OPEN_TIME).tz_localize(NY_TZ)
     if not is_trading_day(asof, calendar) or capture_ts < market_open:
         prior_day = last_n_trading_days(asof - dt.timedelta(days=1), 1, calendar)[0]
-        return pd.Timestamp.combine(prior_day, canonical_snap_time).tz_localize(NY_TZ)
+        return pd.Timestamp.combine(
+            prior_day, session_close(prior_day, canonical_snap_time, calendar)
+        ).tz_localize(NY_TZ)
 
     return capture_ts
 
@@ -144,5 +151,7 @@ def session_stale_minutes(
     """
     session_day = last_n_trading_days(reference_ts.tz_convert(NY_TZ).date(), 1, calendar)[0]
     prior_day = last_n_trading_days(session_day - dt.timedelta(days=1), 1, calendar)[0]
-    prior_close = pd.Timestamp.combine(prior_day, canonical_snap_time).tz_localize(NY_TZ)
+    prior_close = pd.Timestamp.combine(
+        prior_day, session_close(prior_day, canonical_snap_time, calendar)
+    ).tz_localize(NY_TZ)
     return int((reference_ts - prior_close).total_seconds() // 60)

@@ -1,6 +1,6 @@
-"""The daily snapshot from a GitHub Actions runner, scheduled on weekdays at 16:32 ET as a
-backup for days the Mac sleeps (planning/sleep_safe_snapshot_plan.md,
-`.github/workflows/cloud_snapshot.yml`).
+"""The daily snapshot from a GitHub Actions runner, triggered on weekdays at 16:32 ET by an
+external scheduler (GitHub's own cron ran 6-7 hours late) as a backup for days the Mac
+sleeps (planning/sleep_safe_snapshot_plan.md, `.github/workflows/cloud_snapshot.yml`).
 
 On 2026-11-10 the SPX day was lost because the Mac was asleep at the close. A
 cloud runner does not sleep; whether Yahoo answers one is the open question,
